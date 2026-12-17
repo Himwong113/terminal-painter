@@ -54,10 +54,18 @@ command = "uvx"
 args = ["--from", "git+https://github.com/Himwong113/terminal-painter.git", "terminal-painter-mcp"]
 env_vars = ["DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "XAUTHORITY"]
 startup_timeout_sec = 60
+tool_timeout_sec = 960
 ```
 
 Start a new agent session and ask it to **open Terminal Painter**. The
 `open_painter` tool opens an interactive window on your desktop.
+
+### Send a drawing to the active conversation
+
+Ask your agent to **let me draw in Terminal Painter and send the drawing back**.
+It calls `draw_with_painter` and waits while you draw. Press **Enter** or click
+**Enter Send** to close Painter and send the whole drawing as Unicode text.
+Press `Q` to cancel. You have up to 15 minutes to send the drawing.
 
 ## Controls
 

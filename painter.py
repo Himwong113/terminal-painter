@@ -1,14 +1,18 @@
 """Draw Unicode character art in a terminal and copy it as plain text."""
 
+import argparse
 import base64
 import ctypes
 import curses
 import locale
 import os
 import shutil
+import signal
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Optional
 
 
@@ -67,6 +71,19 @@ def copy_to_clipboard(text):
 
     terminal_mode("\x1b]52;c;" + base64.b64encode(data).decode("ascii") + "\x07")
     return False
+
+
+def write_result(destination, text):
+    """Publish a complete drawing or an empty cancellation marker."""
+    handle = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=destination.parent,
+                                         delete=False)
+    temporary = Path(handle.name)
+    try:
+        with handle:
+            handle.write(text)
+        temporary.replace(destination)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 @dataclass(frozen=True)
@@ -310,8 +327,9 @@ class Gesture:
 
 
 class Painter:
-    def __init__(self, screen):
+    def __init__(self, screen, destination=None):
         self.screen = screen
+        self.destination = destination
         self.drawing = Drawing()
         self.last_export = {}
         self.tool = "p"
@@ -322,7 +340,7 @@ class Painter:
         self.gesture = None
         self.prompt = None
         self.entry = ""
-        self.status = "Drag to draw"
+        self.status = "Draw, then press Enter to send" if destination else "Drag to draw"
         self.buttons = []
         self.running = True
 
@@ -410,6 +428,21 @@ class Painter:
         self.status = (f"Copied {width} × {height} characters" if confirmed
                        else f"Clipboard request sent for {width} × {height}. Check paste.")
 
+    def send(self):
+        if self.gesture:
+            self.status = "Finish the current stroke before sending"
+            return
+        text, width, _ = self.drawing.export(None)
+        if not width:
+            self.status = "Draw something before sending"
+            return
+        try:
+            write_result(self.destination, text)
+        except OSError:
+            self.status = "Agent unavailable. Press C to copy."
+        else:
+            self.running = False
+
     def handle_prompt(self, key):
         prompt = self.prompt
         if key == "\x1b" or (prompt == "help" and key == "?"):
@@ -476,10 +509,12 @@ class Painter:
                 self.selection = None
         elif key in ("q", "Q"):
             self.gesture = None
-            if self.drawing.cells and self.drawing.cells != self.last_export:
+            if self.drawing.cells and (self.destination or self.drawing.cells != self.last_export):
                 self.prompt = "quit"
             else:
                 self.running = False
+        elif self.destination and key in ("\n", "\r", curses.KEY_ENTER):
+            self.send()
         elif not self.usable:
             self.status = previous_status
         elif key in MOVES:
@@ -640,12 +675,16 @@ class Painter:
             self.put(0, 0, "Terminal Painter", curses.A_BOLD)
             self.put(1, 0, "Enlarge the window to draw. Q quits.")
             if self.prompt == "quit":
-                self.put(2, 0, "Quit with uncopied changes? y/n")
+                self.put(2, 0, "Quit without sending? y/n" if self.destination
+                         else "Quit with uncopied changes? y/n")
             self.screen.refresh()
             return
         self.cursor = self.clamp(self.cursor)
         self.put(0, 0, " TERMINAL PAINTER".ljust(cols), curses.color_pair(TITLE) | curses.A_BOLD)
         self.put(0, cols - 8, " ? Help ", curses.color_pair(TITLE))
+        if self.destination:
+            self.button(0, cols - 20, " Enter Send ", curses.color_pair(ACTIVE) | curses.A_BOLD,
+                        self.send)
         for row, column, label, key in toolbar:
             style = curses.color_pair(ACTIVE if key == self.tool else PANEL)
             if key == self.tool:
@@ -694,8 +733,12 @@ class Painter:
             for offset, message in enumerate(help_lines):
                 self.put(start + offset, 2, message[:cols - 4].ljust(cols - 4), panel)
         elif self.prompt in ("clear", "quit"):
-            info = (" Clear canvas? Y / N" if self.prompt == "clear"
-                    else " Quit with uncopied changes? Y / N")
+            if self.prompt == "clear":
+                info = " Clear canvas? Y / N"
+            elif self.destination:
+                info = " Quit without sending? Y / N"
+            else:
+                info = " Quit with uncopied changes? Y / N"
         elif self.prompt in ("text", "brush"):
             label = "Label" if self.prompt == "text" else "Brush character"
             info = f" {label} › {self.entry}"
@@ -730,7 +773,7 @@ def setup_colors():
             curses.init_pair(pair, fg, background)
 
 
-def run(screen):
+def run(screen, destination=None):
     try:
         curses.curs_set(0)
     except curses.error:
@@ -742,7 +785,7 @@ def run(screen):
     # The terminfo mouse mode can report clicks without reporting drags.
     terminal_mode("\x1b[?1002h")
     try:
-        painter = Painter(screen)
+        painter = Painter(screen, destination)
         while painter.running:
             painter.render()
             painter.handle_key(screen.get_wch())
@@ -751,10 +794,26 @@ def run(screen):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--send-to", type=Path, help=argparse.SUPPRESS)
+    destination = parser.parse_args().send_to
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         sys.exit("Run Terminal Painter in an interactive terminal.")
     locale.setlocale(locale.LC_ALL, "")
-    curses.wrapper(run)
+    if destination is not None:
+        signal.signal(signal.SIGHUP, close_window)
+    try:
+        curses.wrapper(run, destination)
+    finally:
+        if destination is not None and not destination.exists():
+            try:
+                write_result(destination, "")
+            except OSError:
+                pass
+
+
+def close_window(_number, _frame):
+    raise SystemExit(0)
 
 
 if __name__ == "__main__":
