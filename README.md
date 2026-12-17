@@ -5,6 +5,21 @@ drawing as Unicode text with its spacing intact.
 
 [Watch the 49-second demo (MP4)](docs/demo.mp4)
 
+## Install on Linux
+
+With [uv](https://docs.astral.sh/uv/getting-started/installation/) and Git installed,
+run this from any directory.
+
+```sh
+uvx --refresh-package terminal-painter \
+  --from git+https://github.com/Himwong113/terminal-painter.git terminal-painter-install
+```
+
+From a checkout, you can also run `./install.sh`. The installer adds `painter`
+to `~/.local/bin` and sets up the MCP server and shortcuts for installed agents.
+Start a new session and use `$painter` in Codex or `/painter` in Claude Code.
+Agent-launched windows require Ghostty or `x-terminal-emulator`.
+
 ## Run
 
 Run directly from GitHub with `uv` and Git installed.
