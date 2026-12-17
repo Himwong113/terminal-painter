@@ -7,11 +7,57 @@ drawing as Unicode text with its spacing intact.
 
 ## Run
 
-Open a UTF-8 terminal with Python 3 and `curses`, then run:
+Run directly from GitHub with `uv` and Git installed.
+
+```sh
+uvx --from git+https://github.com/Himwong113/terminal-painter.git painter
+```
+
+From a checkout, you can also run it with Python and `curses`.
 
 ```sh
 python3 painter.py
 ```
+
+On Linux, run these commands from the project directory to install the
+`painter` shortcut.
+
+```sh
+mkdir -p "$HOME/.local/bin"
+ln -s "$(pwd -P)/painter.sh" "$HOME/.local/bin/painter"
+```
+
+With `~/.local/bin` on your `PATH`, type `painter` from any directory.
+
+## Open from an AI agent
+
+Anyone with `uv`, Git, and Ghostty or `x-terminal-emulator` on a Linux desktop
+can register the MCP server once and use it from any project. `uv` fetches the
+package from GitHub and runs it on your machine.
+
+### Claude Code
+
+Run once to add the server at user scope.
+
+```sh
+claude mcp add --scope user terminal-painter -- \
+  uvx --from git+https://github.com/Himwong113/terminal-painter.git terminal-painter-mcp
+```
+
+### Codex
+
+Add this to `~/.codex/config.toml`.
+
+```toml
+[mcp_servers.terminal-painter]
+command = "uvx"
+args = ["--from", "git+https://github.com/Himwong113/terminal-painter.git", "terminal-painter-mcp"]
+env_vars = ["DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "XAUTHORITY"]
+startup_timeout_sec = 60
+```
+
+Start a new agent session and ask it to **open Terminal Painter**. The
+`open_painter` tool opens an interactive window on your desktop.
 
 ## Controls
 
