@@ -1,7 +1,7 @@
 # Terminal Painter
 
 Draw freehand sketches, diagrams, and pixel art in your terminal. Copy your
-drawing as Unicode text with its spacing intact.
+drawing as Unicode text or a PNG image.
 
 [Watch the 49-second demo (MP4)](docs/demo.mp4)
 
@@ -91,11 +91,23 @@ Press `Q` to cancel. You have up to 15 minutes to send the drawing.
 | Draw a shape | `L` for line, `R` for rectangle, or `A` for arrow, then drag |
 | Add text or fill an area | `T` and click to type a label, or `F` and click to fill |
 | Move or resize a box | Ctrl+left-drag inside to move, or Ctrl+left-drag a corner to resize |
-| Select and copy | `S` and drag to select an area, then press `C` to copy. Press `C` with no selection to copy the whole drawing. |
+| Select an area | `S` and drag |
+| Copy as text | `C` |
+| Copy as a PNG image | `I` or click **Image** |
 | Undo or redo | Ctrl+Z or `U` to undo, Ctrl+Y to redo |
 | Clear or quit | `X` to clear, `Q` to quit |
 | Show help | `?` |
 
-You can also draw with the arrow keys and Space. For clipboard access, the
-app tries `wl-copy` on Wayland, then `xclip` on X11, then the terminal's
+You can also draw with the arrow keys and Space. Both copy commands use the
+selection if there is one, or the whole drawing otherwise. The app uses
+`wl-copy` on Wayland or `xclip` on X11. Text copy can also use the terminal's
 OSC 52 support.
+
+In the Codex CLI on Linux, press `Ctrl+V` to attach a copied PNG. If your
+terminal captures that shortcut for its own paste action, use a shortcut
+that forwards `Ctrl+V` to Codex.
+
+PNG copy requires Pillow and a monospace font. Package installs include Pillow.
+If you run from a checkout, use your distribution's Pillow package (for
+example, `python3-pil` on Debian or Ubuntu) or install Pillow into the Python
+environment you use to run Painter.

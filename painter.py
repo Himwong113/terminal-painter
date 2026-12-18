@@ -1,4 +1,4 @@
-"""Draw Unicode character art in a terminal and copy it as plain text."""
+"""Draw Unicode character art in a terminal and copy it as text or a PNG."""
 
 import argparse
 import base64
@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass, field
+from io import BytesIO
 from pathlib import Path
 from typing import Optional
 
@@ -20,7 +21,7 @@ TOOLS = {
     "p": "Pencil", "e": "Eraser", "l": "Line", "r": "Rectangle",
     "a": "Arrow", "t": "Text", "f": "Fill", "s": "Select",
 }
-TOOLBAR = TOOLS | {"x": "Clear", "c": "Copy"}
+TOOLBAR = TOOLS | {"x": "Clear", "c": "Copy", "i": "Image"}
 BRUSHES = "█▓▒░●•#*+"
 COLORS = (
     curses.COLOR_WHITE, curses.COLOR_RED, curses.COLOR_YELLOW,
@@ -28,6 +29,8 @@ COLORS = (
     curses.COLOR_MAGENTA, curses.COLOR_BLACK,
 )
 COLOR_NAMES = ("white", "red", "yellow", "green", "cyan", "blue", "magenta", "gray")
+IMAGE_COLORS = ("#f1f1f1", "#ff6767", "#ffcf56", "#71cf71",
+                "#58d3df", "#7da3ff", "#e882dd", "#a0a0a0")
 ARROWS = {
     (1, 0): "→", (-1, 0): "←", (0, -1): "↑", (0, 1): "↓",
     (1, -1): "↗", (-1, -1): "↖", (1, 1): "↘", (-1, 1): "↙",
@@ -52,14 +55,16 @@ def terminal_mode(sequence):
     sys.stdout.flush()
 
 
-def copy_to_clipboard(text):
+def copy_to_desktop_clipboard(data, mime_type=None):
     commands = []
     if os.environ.get("WAYLAND_DISPLAY"):
-        commands.append(["wl-copy", "--type", "text/plain;charset=utf-8"])
+        commands.append(["wl-copy", "--type", mime_type or "text/plain;charset=utf-8"])
     if os.environ.get("DISPLAY"):
-        commands.append(["xclip", "-selection", "clipboard"])
+        command = ["xclip", "-selection", "clipboard"]
+        if mime_type:
+            command.extend(["-target", mime_type])
+        commands.append(command)
 
-    data = text.encode("utf-8")
     for command in commands:
         if shutil.which(command[0]):
             try:
@@ -68,7 +73,13 @@ def copy_to_clipboard(text):
             except (OSError, subprocess.SubprocessError):
                 continue
             return True
+    return False
 
+
+def copy_to_clipboard(text):
+    data = text.encode("utf-8")
+    if copy_to_desktop_clipboard(data):
+        return True
     terminal_mode("\x1b]52;c;" + base64.b64encode(data).decode("ascii") + "\x07")
     return False
 
@@ -102,6 +113,59 @@ def contains(region, point):
     left, top, right, bottom = region
     x, y = point
     return left <= x <= right and top <= y <= bottom
+
+
+def match_image_font(pattern, size):
+    from PIL import ImageFont
+
+    try:
+        match = subprocess.run(["fc-match", "--format", "%{file}\n%{index}\n", pattern],
+                               capture_output=True, text=True, check=True, timeout=2)
+        path, index = match.stdout.splitlines()
+        return ImageFont.truetype(path, size, index=int(index))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def render_png(cells, region):
+    from PIL import Image, ImageDraw, ImageFont
+
+    font_size = 20
+    try:
+        font = ImageFont.truetype("DejaVuSansMono.ttf", font_size)
+    except OSError:
+        font = match_image_font("monospace", font_size)
+        if font is None:
+            raise OSError("No monospace font found")
+
+    cell_width = round(font.getlength("M"))
+    ascent, descent = font.getmetrics()
+    cell_height = ascent + descent
+    padding = cell_width
+    left, top, right, bottom = region
+    size = ((right - left + 1) * cell_width + 2 * padding,
+            (bottom - top + 1) * cell_height + 2 * padding)
+    image = Image.new("RGB", size, "#181818")
+    glyphs = {}
+    missing_glyph = bytes(font.getmask("\U0010ffff"))
+    for point, cell in cells.items():
+        if not contains(region, point) or cell.char == " ":
+            continue
+        if cell.char not in glyphs:
+            glyph_font = font
+            if bytes(font.getmask(cell.char)) == missing_glyph:
+                glyph_font = match_image_font(f"monospace:charset={ord(cell.char):x}", font_size) or font
+            mask = Image.new("L", (cell_width, cell_height))
+            ImageDraw.Draw(mask).text((cell_width / 2, ascent), cell.char, font=glyph_font,
+                                      fill=255, anchor="ms")
+            glyphs[cell.char] = mask
+        x, y = point
+        position = padding + (x - left) * cell_width, padding + (y - top) * cell_height
+        image.paste(IMAGE_COLORS[cell.color], position, glyphs[cell.char])
+
+    with BytesIO() as output:
+        image.save(output, format="PNG")
+        return output.getvalue(), image.width, image.height
 
 
 def line(start, end):
@@ -244,13 +308,19 @@ class Drawing:
                 pending.extend(((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)))
         self.apply(changes)
 
-    def export(self, selection):
-        if selection is None:
-            if not self.cells:
-                return "", 0, 0
+    def export_region(self, selection):
+        if selection is not None:
+            return selection
+        if self.cells:
             xs, ys = zip(*self.cells)
-            selection = min(xs), min(ys), max(xs), max(ys)
-        left, top, right, bottom = selection
+            return min(xs), min(ys), max(xs), max(ys)
+        return None
+
+    def export(self, selection):
+        region = self.export_region(selection)
+        if region is None:
+            return "", 0, 0
+        left, top, right, bottom = region
         blank = Cell(" ", 0)
         rows = [
             "".join(self.cells.get((x, y), blank).char for x in range(left, right + 1))
@@ -428,6 +498,26 @@ class Painter:
         self.status = (f"Copied {width} × {height} characters" if confirmed
                        else f"Clipboard request sent for {width} × {height}. Check paste.")
 
+    def copy_image(self):
+        region = self.drawing.export_region(self.selection)
+        if region is None:
+            self.status = "Canvas is empty"
+            return
+        try:
+            png, width, height = render_png(self.drawing.cells, region)
+        except ImportError:
+            self.status = "Image copy requires Pillow"
+            return
+        except OSError:
+            self.status = "Could not render PNG. Check installed fonts."
+            return
+        if not copy_to_desktop_clipboard(png, "image/png"):
+            self.status = "Image clipboard unavailable"
+            return
+        if self.selection is None:
+            self.last_export = self.drawing.cells.copy()
+        self.status = f"Copied {width} × {height} PNG"
+
     def send(self):
         if self.gesture:
             self.status = "Finish the current stroke before sending"
@@ -538,6 +628,9 @@ class Painter:
         elif key == "c":
             self.gesture = None
             self.copy()
+        elif key == "i":
+            self.gesture = None
+            self.copy_image()
         elif key in ("u", "\x1a", "\x19"):
             self.gesture = None
             redo = key == "\x19"
@@ -689,7 +782,7 @@ class Painter:
             style = curses.color_pair(ACTIVE if key == self.tool else PANEL)
             if key == self.tool:
                 style |= curses.A_BOLD
-            if key == "c":
+            if key in ("c", "i"):
                 style = curses.color_pair(TITLE) | curses.A_BOLD
             self.button(row, column, label, style, lambda key=key: self.handle_shortcut(key))
 
@@ -722,7 +815,8 @@ class Painter:
                 "Drag to draw. Right-drag erases.",
                 "Arrow keys move the cursor.",
                 "Space starts or finishes a tool.",
-                "S selects. C copies.",
+                "S selects. C copies text.",
+                "I copies a PNG image.",
                 "Ctrl+drag moves a box or area.",
                 "Ctrl+drag a corner to resize.",
                 "[ ] cycle brushes. 1–8 set color.",
