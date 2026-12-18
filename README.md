@@ -34,15 +34,16 @@ From a checkout, you can also run it with Python and `curses`.
 python3 painter.py
 ```
 
-On Linux, run these commands from the project directory to install the
-`painter` shortcut.
+On Linux, run this from the project directory to install the `painter`
+shortcut in `~/.local/bin` and open the drawing interface.
 
 ```sh
-mkdir -p "$HOME/.local/bin"
-ln -s "$(pwd -P)/painter.sh" "$HOME/.local/bin/painter"
+./painter.sh
 ```
 
-With `~/.local/bin` on your `PATH`, type `painter` from any directory.
+After that, type `painter` from any directory. If your shell needs a `PATH`
+update, the script prints the command to run. The shortcut points into the
+checkout, so keep the checkout in place.
 
 ## Open from an AI agent
 
